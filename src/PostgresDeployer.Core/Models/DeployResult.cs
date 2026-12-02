@@ -8,6 +8,9 @@ public class DeployResult
     /// <summary>是否執行成功</summary>
     public bool Success { get; set; }
 
+    /// <summary>此群組隨完整部署交易回滾，沒有已提交的語句。</summary>
+    public bool RolledBack { get; set; }
+
     /// <summary>群組名稱</summary>
     public string GroupName { get; set; } = "";
 

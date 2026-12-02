@@ -2,7 +2,7 @@
 
 # PostgresDeployer
 
-目前版本：**1.4.3**（[版本說明](docs/release-notes/v1.4.3.md)）。
+目前版本：**1.4.4**（[版本說明](docs/release-notes/v1.4.4.md)）。
 
 ![.NET 10.0](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16+-336791?logo=postgresql)
@@ -42,7 +42,7 @@ PostgresDeployer 採用**期望狀態（Desired State）**方式：
 ## 功能特色
 
 - 自動偵測 Schema 差異（資料表、欄位、型別、Nullable、預設值、索引、主鍵）
-- 基於 Transaction 的安全部署，失敗時自動 Rollback
+- 所有部署群組共用單一交易，任一群組失敗或取消時整體 Rollback
 - Dry-run 模式，可預覽變更而不實際執行
 - 高風險操作的 Caution 警告機制
 - `DROP VIEW ... CASCADE` 會連帶刪除 schema 目錄外的 View 時阻擋部署（exit code 1），需以 `--allow-cascade-drop` 明確放行
@@ -177,7 +177,7 @@ pgdeploy deploy --config PostgresDeployer.json --log-file deploy.log
 | `--yes` | 跳過確認提示 |
 | `--only` | 只部署 `tables`、`views`、`seeds` 或 `all`（預設：`all`）|
 | `--log-file` | 將部署日誌寫入指定檔案 |
-| `--stop-on-error` | 任一群組執行失敗時停止部署（預設：true）|
+| `--stop-on-error` | 首個群組失敗即停止（預設 true）；false 以 savepoint 繼續收集錯誤，但有任一錯誤仍整體回滾 |
 | `--allow-cascade-drop` | 允許 `DROP VIEW ... CASCADE` 連帶刪除不在 schema 目錄中的相依 View（未加時會阻擋部署，見[部署被阻擋](#部署被阻擋cascade-會刪除-schema-目錄外的物件)）|
 | `--schema` | Schema DDL 目錄路徑（包含 Tables/、Views/、Functions/ 等） |
 | `--init-data` | 種子資料目錄路徑 |
@@ -391,6 +391,9 @@ WPF 應用程式提供互動式的 Schema 部署與管理介面，與指令列�
 | `[-IDX]` | 刪除索引 | 定義中已移除的索引 |
 | `[-COL]` | 刪除欄位 | 定義中已移除的欄位 |
 | `[~PK]` | 重建主鍵 | 主鍵定義已改變 |
+| `[+CHECK]` | 新增 CHECK | 既有表新增 CHECK 約束 |
+| `[~CHECK]` | 重建 CHECK | 同名但定義變更，先刪約束再改欄位，於 Init Data 前重建 |
+| `[-CHECK]` | 刪除 CHECK | 完整來源定義已移除 CHECK 約束 |
 | `[~CMT]` | 變更註解 | `COMMENT ON TABLE` / `COMMENT ON COLUMN` 改變 |
 | `[+VIEW]` | 建立視圖 | DB 中尚不存在的 View |
 | `[+VCOL]` | 擴充視圖 | 既有 View 只在尾端新增欄位（既有欄位名稱、順序不變），直接 `CREATE OR REPLACE VIEW`，不刪除 |
@@ -416,6 +419,17 @@ PGD_TEST_CONNECTION="Host=localhost;Port=55432;Username=postgres;Password=pgdtes
 ```
 
 詳見 [docs/dev-guide-getting-started.md](docs/dev-guide-getting-started.md)。
+
+
+### CHECK 比對與完整部署交易（v1.4.4）
+
+支援 `CREATE TABLE` 中具名、未命名及 inline 欄位 CHECK，以約束名稱比對。分析時使用來源欄位型別在空暫存表建立 CHECK，兩側統一讀取 `pg_get_constraintdef(..., false)`，處理 PostgreSQL 將 `IN (...)` 改寫為 `ANY (ARRAY[...])`、括號及 cast 的差異，保留字串與識別項大小寫。需要 `TEMP` 權限及已存在的相依型別／函數；無法正規化時停止分析，不猜測差異。暫存物件一律回滾。此為 PostgreSQL 正規化後的相等比較，並非任意布林式的邏輯等價證明。請把完整 CHECK 宣告放在 `CREATE TABLE`；不解析另外的 `ALTER TABLE ... ADD CHECK` 宣告。
+
+部署預設使用**同一連線、單一交易**執行 Extensions、所有 Schema 群組、View 及 Init Data，最後一次 COMMIT；任何 SQL 失敗或取消都整體 ROLLBACK。已回滾的群組回報失敗、`RolledBack=true` 及 0 已提交語句。`--stop-on-error false` 以群組 savepoint 繼續收集錯誤，只要有任一群組失敗，最終仍全部回滾。不需額外旗標，CLI／WPF 行為一致。DDL 鎖會持續到最後提交，大型部署請安排適當時段。
+
+`CREATE EXTENSION` 在擴充腳本允許時納入同一交易，已實測 pgcrypto／postgis；不相容的擴充腳本或 SQL 直接失敗並回滾，不會自動改成交易外執行。既有表的索引生成器會移除 `CONCURRENTLY`；原始腳本（含新表 SQL）若使用 `CREATE INDEX CONCURRENTLY`、`VACUUM` 等交易不相容指令，會失敗並回滾。腳本不得自行 `BEGIN`／`COMMIT` 等控制交易，執行前會檢查並拒絕。`--create-db-if-not-exists` 的建庫在交易之前，因此失敗後可能保留空資料庫；PostgreSQL sequence 值（`nextval`／`setval`）及自訂函數對外部系統的副作用無法回復。參考 [PostgreSQL CREATE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html) 與 [sequence 函數](https://www.postgresql.org/docs/18/functions-sequence.html)。
+
+RunScript 即使失敗也會記錄完整計畫 SQL，不代表已提交結果；手動重播須自行包交易並設定遇錯停止。
 
 ## 授權
 

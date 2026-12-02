@@ -189,6 +189,7 @@ public class DeployOrchestrator : IDeployOrchestrator
 
         // ═══ Phase 3: 差異比對 ═══
         await CanonicalizeIndexesAsync(introspector, desiredTables, actualTables, ct);
+        await introspector.CanonicalizeChecksAsync(desiredTables.Where(t => actualTables.ContainsKey(t.TableName)), ct);
 
         _logger.LogInformation("Computing schema differences...");
         var changes = differ.ComputeChanges(desiredTables, actualTables);
@@ -225,6 +226,7 @@ public class DeployOrchestrator : IDeployOrchestrator
         // 外鍵先於主鍵，避免主鍵仍被其他表（同批要刪除的）外鍵依賴。
         var fkDropStatements = new List<string>();
         var pkDropStatements = new List<string>();
+        var checkDropStatements = new List<string>();
 
         foreach (var change in changes)
         {
@@ -235,6 +237,26 @@ public class DeployOrchestrator : IDeployOrchestrator
 
             switch (change.Type)
             {
+                case ChangeType.CreateCheckConstraint:
+                case ChangeType.DropCheckConstraint:
+                case ChangeType.RecreateCheckConstraint:
+                {
+                    static string Q(string name) => "\"" + name.Replace("\"", "\"\"") + "\"";
+                    var prefix = $"ALTER TABLE {Q(change.EntityName)}";
+                    var drop = $"{prefix} DROP CONSTRAINT {Q(change.ColumnName!)};";
+                    if (change.Type != ChangeType.CreateCheckConstraint)
+                        checkDropStatements.Add(drop);
+                    if (change.Type != ChangeType.DropCheckConstraint)
+                    {
+                        var check = tableMap[change.EntityName].CheckConstraints.Single(c => c.ConstraintName == change.ColumnName);
+                        var add = $"{prefix} ADD CONSTRAINT {Q(check.ConstraintName)} {check.Definition};";
+                        alterGroup.Statements.Add(add);
+                        change.Sql = change.Type == ChangeType.RecreateCheckConstraint ? drop + "\n" + add : add;
+                    }
+                    else change.Sql = drop;
+                    alterGroup.Changes.Add(change);
+                    break;
+                }
                 case ChangeType.CreateTable:
                     createGroup.Statements.Add(change.Sql!);
                     createGroup.StatementLabels.Add(
@@ -429,7 +451,7 @@ public class DeployOrchestrator : IDeployOrchestrator
             }
         }
 
-        alterGroup.Statements.InsertRange(0, fkDropStatements.Concat(pkDropStatements));
+        alterGroup.Statements.InsertRange(0, fkDropStatements.Concat(pkDropStatements).Concat(checkDropStatements));
 
         if (createGroup.Statements.Count > 0) plan.Groups.Add(createGroup);
 
@@ -519,28 +541,7 @@ public class DeployOrchestrator : IDeployOrchestrator
             ?? NullLogger<DeployExecutor>.Instance;
 
         var executor = new DeployExecutor(connStr, executorLogger);
-        var results = new List<DeployResult>();
-
-        int groupIndex = 0;
-        int totalGroups = plan.Groups.Count(g => g.Statements.Count > 0);
-
-        foreach (var group in plan.Groups)
-        {
-            if (group.Statements.Count == 0) continue;
-
-            groupIndex++;
-            progress?.Report(CoreStrings.Format("Deploy_Progress", groupIndex, totalGroups, group.Name));
-
-            var result = await executor.ExecuteGroupAsync(group, progress, ct);
-            results.Add(result);
-
-            if (!result.Success && settings.Options.StopOnError)
-            {
-                _logger.LogError("Group \"{Group}\" failed, stopping deployment: {Error}",
-                    group.Name, result.ErrorMessage);
-                break;
-            }
-        }
+        var results = await executor.ExecutePlanAsync(plan, settings.Options.StopOnError, progress, ct);
 
         var successCount = results.Count(r => r.Success);
         var failCount = results.Count(r => !r.Success);

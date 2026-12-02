@@ -133,7 +133,7 @@
   <data name="Status_AnalyzeFailed" xml:space="preserve"><value>分析失敗: {0}</value></data>
   <data name="Status_AnalyzeBlocked" xml:space="preserve"><value>部署已被阻擋：{0} 個項目會刪除 schema 目錄外的 View（見「已阻擋」群組）。請將這些 View 的定義檔納入 schema 目錄，或在設定頁勾選「允許 CASCADE 刪除 schema 目錄外的 View」後重新分析。</value></data>
   <data name="Status_DeployAllOk" xml:space="preserve"><value>部署完成！{0} 個群組全部成功。</value></data>
-  <data name="Status_DeployPartial" xml:space="preserve"><value>部署完成：{0} 成功, {1} 失敗。</value></data>
+  <data name="Status_DeployPartial" xml:space="preserve"><value>完整部署已回滾，所有群組皆未提交。</value></data>
   <data name="Status_Canceled" xml:space="preserve"><value>部署已取消。</value></data>
   <data name="Status_DeployFailed" xml:space="preserve"><value>部署失敗: {0}</value></data>
   <data name="Status_Canceling" xml:space="preserve"><value>正在取消部署...</value></data>
@@ -152,7 +152,7 @@
   <data name="Group_Statement" xml:space="preserve"><value>語句 {0}</value></data>
 
   <!-- Dialog titles and messages -->
-  <data name="Dialog_ConfirmDeploy" xml:space="preserve"><value>確定要執行部署嗎？此操作將修改資料庫 Schema。</value></data>
+  <data name="Dialog_ConfirmDeploy" xml:space="preserve"><value>確定要執行部署嗎？所有群組共用單一交易，任一群組失敗時全部回滾。</value></data>
   <data name="Dialog_ConfirmDeployTitle" xml:space="preserve"><value>確認部署</value></data>
   <data name="Dialog_DeployResult" xml:space="preserve"><value>部署結果</value></data>
   <data name="Dialog_LoadSettings" xml:space="preserve"><value>載入設定檔</value></data>

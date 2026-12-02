@@ -133,7 +133,7 @@
   <data name="Status_AnalyzeFailed" xml:space="preserve"><value>Analysis failed: {0}</value></data>
   <data name="Status_AnalyzeBlocked" xml:space="preserve"><value>Deployment blocked: {0} item(s) would drop views outside the schema directory (see "Blocked"). Add their definition files to the schema directory, or enable "Allow CASCADE to drop views outside the schema directory" in Settings and analyze again.</value></data>
   <data name="Status_DeployAllOk" xml:space="preserve"><value>Deploy complete! {0} groups all succeeded.</value></data>
-  <data name="Status_DeployPartial" xml:space="preserve"><value>Deploy complete: {0} succeeded, {1} failed.</value></data>
+  <data name="Status_DeployPartial" xml:space="preserve"><value>Deployment rolled back: no groups committed.</value></data>
   <data name="Status_Canceled" xml:space="preserve"><value>Deploy canceled.</value></data>
   <data name="Status_DeployFailed" xml:space="preserve"><value>Deploy failed: {0}</value></data>
   <data name="Status_Canceling" xml:space="preserve"><value>Canceling deploy...</value></data>
@@ -152,7 +152,7 @@
   <data name="Group_Statement" xml:space="preserve"><value>Statement {0}</value></data>
 
   <!-- Dialog titles and messages -->
-  <data name="Dialog_ConfirmDeploy" xml:space="preserve"><value>Are you sure you want to deploy? This operation will modify the database schema.</value></data>
+  <data name="Dialog_ConfirmDeploy" xml:space="preserve"><value>Are you sure you want to deploy? All groups share one transaction; a failure rolls back all groups.</value></data>
   <data name="Dialog_ConfirmDeployTitle" xml:space="preserve"><value>Confirm Deploy</value></data>
   <data name="Dialog_DeployResult" xml:space="preserve"><value>Deploy Result</value></data>
   <data name="Dialog_LoadSettings" xml:space="preserve"><value>Load Settings</value></data>

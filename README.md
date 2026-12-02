@@ -2,7 +2,7 @@
 
 # PostgresDeployer
 
-Current version: **1.4.3** ([release notes](docs/release-notes/v1.4.3.md)).
+Current version: **1.4.4** ([release notes](docs/release-notes/v1.4.4.md)).
 
 ![.NET 10.0](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16+-336791?logo=postgresql)
@@ -42,7 +42,7 @@ PostgresDeployer takes the **desired state** approach:
 ## Features
 
 - Automatic schema diff detection (tables, columns, types, nullability, defaults, indexes, primary keys)
-- Safe, transaction-based deployment with automatic rollback on failure
+- All deployment groups share one transaction; any failure or cancellation rolls back the entire deployment
 - Dry-run mode to preview changes without applying them
 - Caution warnings for potentially destructive operations
 - Deployment is blocked (exit code 1) when a `DROP VIEW ... CASCADE` would drop views that are not in the schema directory — opt in with `--allow-cascade-drop`
@@ -177,7 +177,7 @@ All commands accept connection parameters that override the config file:
 | `--yes` | Skip confirmation prompt |
 | `--only` | Deploy only `tables`, `views`, `seeds`, or `all` (default: `all`) |
 | `--log-file` | Write deployment log to file |
-| `--stop-on-error` | Stop deployment if any group fails (default: true) |
+| `--stop-on-error` | Stop at the first failed group (default: true); false continues with savepoints to collect errors, then rolls back everything if any group failed |
 | `--allow-cascade-drop` | Allow `DROP VIEW ... CASCADE` to drop dependent views that are not in the schema directory (otherwise the deployment is blocked, see [Blocked Deployments](#blocked-deployments-cascade-drop-outside-the-schema-directory)) |
 | `--schema` | Schema DDL directory path (contains Tables/, Views/, Functions/, etc.) |
 | `--init-data` | Seed data directory path |
@@ -391,6 +391,9 @@ All changes are detected automatically and applied in the correct order:
 | `[-IDX]` | Drop Index | Index removed from definition |
 | `[-COL]` | Drop Column | Column removed from definition |
 | `[~PK]` | Recreate Primary Key | Primary key definition changed |
+| `[+CHECK]` | Add CHECK | New CHECK constraint on an existing table |
+| `[~CHECK]` | Recreate CHECK | Same name with a different definition (drop before column changes, add before Init Data) |
+| `[-CHECK]` | Drop CHECK | CHECK removed from the complete source definition |
 | `[~CMT]` | Alter Comment | `COMMENT ON TABLE` / `COMMENT ON COLUMN` changed |
 | `[+VIEW]` | Create View | View not yet in the database |
 | `[+VCOL]` | Extend View | Columns only appended to the end of an existing view (existing column names and order unchanged) — applied directly with `CREATE OR REPLACE VIEW`, no drop |
@@ -416,6 +419,17 @@ PGD_TEST_CONNECTION="Host=localhost;Port=55432;Username=postgres;Password=pgdtes
 ```
 
 See [docs/dev-guide-getting-started.md](docs/dev-guide-getting-started.md) for details.
+
+
+### CHECK comparison and deployment transactions (v1.4.4)
+
+Named and unnamed CHECK constraints in `CREATE TABLE`, including inline column checks, are compared by name. The server canonicalizes desired definitions on empty temporary tables using the source column types; both sides use `pg_get_constraintdef(..., false)`. This handles PostgreSQL's `IN (...)` → `ANY (ARRAY[...])` rewriting without removing casts or changing string/identifier case. Analysis requires `TEMP` and existing referenced types/functions; if canonicalization fails, analysis stops instead of guessing. Temporary objects are rolled back. This is PostgreSQL canonical equality, not a proof of arbitrary logical equivalence. Put the complete CHECK definitions in `CREATE TABLE`; separate `ALTER TABLE ... ADD CHECK` declarations are not parsed.
+
+Every deployment now uses **one connection and one transaction across Extensions, schema changes, views and Init Data**, with a single final COMMIT. Any SQL failure or cancellation rolls back all groups. Rolled-back groups report failure, `RolledBack=true` and zero committed statements. `--stop-on-error false` uses group savepoints to collect later errors but still rolls back the whole deployment if any group failed. No opt-in flag is required; CLI and WPF use the same behavior. Longer transactions retain DDL locks until the final commit; schedule large deployments accordingly.
+
+`CREATE EXTENSION` participates in this transaction when the extension script supports it (pgcrypto and postgis are tested). Unsupported extension scripts or transaction-incompatible SQL fail and roll back the deployment; there is no automatic execution outside the transaction. Existing index generation removes `CONCURRENTLY` for indexes on existing tables; raw scripts (including new-table SQL) with `CREATE INDEX CONCURRENTLY`, `VACUUM`, etc. fail inside the transaction. Scripts must not contain their own transaction control (`BEGIN`, `COMMIT`, etc.); execution rejects them before running any group. Database creation via `--create-db-if-not-exists` happens before this transaction, so the empty database can remain on failure. PostgreSQL sequence values (`nextval`/`setval`) and external effects of user functions are not reversible. See [PostgreSQL CREATE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html) and [sequence functions](https://www.postgresql.org/docs/18/functions-sequence.html).
+
+RunScript files record the planned SQL even after failure; they are not a record of committed changes. Replaying them manually requires your own transaction and stop-on-error handling.
 
 ## License
 

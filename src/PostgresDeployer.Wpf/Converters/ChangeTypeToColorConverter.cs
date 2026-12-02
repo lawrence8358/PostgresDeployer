@@ -28,6 +28,9 @@ public class ChangeTypeToColorConverter : IValueConverter
                 ChangeType.CreateView           => Brushes.Green,
                 ChangeType.ExtendView           => Brushes.Orange,
                 ChangeType.ReplaceView          => Brushes.Red,
+                ChangeType.CreateCheckConstraint => Brushes.Green,
+                ChangeType.RecreateCheckConstraint => Brushes.Orange,
+                ChangeType.DropCheckConstraint => Brushes.Red,
                 _ => Brushes.Gray
             };
         }

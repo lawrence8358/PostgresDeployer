@@ -11,7 +11,7 @@ using PostgresDeployer.Core.Resources;
 
 /// <summary>
 /// SQL 交易執行引擎。
-/// 在單一交易中執行一個 DeployGroup 的所有 SQL 語句。
+/// 完整部署共用單一交易；任一群組失敗則全部 ROLLBACK。
 /// 成功則 COMMIT，失敗則 ROLLBACK。
 /// </summary>
 public class DeployExecutor : IDeployExecutor
@@ -31,6 +31,90 @@ public class DeployExecutor : IDeployExecutor
         CancellationToken ct = default)
     {
         if (group.Statements.Count == 0)
+            return new DeployResult { Success = true, GroupName = group.Name };
+        var results = await ExecutePlanAsync(new DeployPlan { Groups = [group] }, true, progress, ct);
+        var result = results[0];
+        result.GroupName = group.Name;
+        if (results.Count > 1)
+            result.ErrorMessage = string.Join(Environment.NewLine, results.Select(r => r.ErrorMessage).Where(m => m != null));
+        return result;
+    }
+
+    public async Task<List<DeployResult>> ExecutePlanAsync(
+        DeployPlan plan, bool stopOnError = true, IProgress<string>? progress = null, CancellationToken ct = default)
+    {
+        if (!plan.HasChanges) return [];
+        // 腳本自行 COMMIT 會破壞部署的原子性，必須在執行任何群組前拒絕。
+        foreach (var statement in plan.Groups.SelectMany(g => g.Statements).SelectMany(SqlTextScanner.SplitStatements))
+        {
+            var mask = SqlTextScanner.Mask(statement.Text).TrimStart();
+            if (Regex.IsMatch(mask, @"^(?:BEGIN|COMMIT|END|ROLLBACK|ABORT|SAVEPOINT|RELEASE|START\s+TRANSACTION|PREPARE\s+TRANSACTION)\b",
+                    RegexOptions.IgnoreCase))
+                throw new InvalidOperationException(CoreStrings.Get("Deploy_TransactionControl"));
+        }
+
+        var results = new List<DeployResult>();
+        await using var conn = new NpgsqlConnection(_connectionString);
+        await conn.OpenAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        try
+        {
+            var total = plan.Groups.Count(g => g.Statements.Count > 0);
+            var index = 0;
+            foreach (var group in plan.Groups)
+            {
+                if (group.Statements.Count == 0) continue;
+                ct.ThrowIfCancellationRequested();
+                progress?.Report(CoreStrings.Format("Deploy_Progress", ++index, total, group.Name));
+                await tx.SaveAsync("pgd_group", ct);
+                var result = await ExecuteGroupInTransactionAsync(group, conn, tx, progress, ct);
+                results.Add(result);
+                if (!result.Success)
+                {
+                    if (stopOnError || ct.IsCancellationRequested) break;
+                    await tx.RollbackAsync("pgd_group", ct);
+                }
+                await tx.ReleaseAsync("pgd_group", ct);
+            }
+            if (results.Any(r => !r.Success))
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+                MarkRolledBack();
+            }
+            else
+                await tx.CommitAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            await tx.RollbackAsync(CancellationToken.None);
+            results.Add(new DeployResult
+            {
+                GroupName = "Deployment", Success = false,
+                ErrorMessage = ex is OperationCanceledException ? CoreStrings.Get("Deploy_Cancelled") : ex.Message
+            });
+            MarkRolledBack();
+        }
+        return results;
+
+        void MarkRolledBack()
+        {
+            foreach (var result in results)
+            {
+                result.RolledBack = true;
+                if (result.Success) result.ErrorMessage = CoreStrings.Get("Deploy_RolledBack");
+                result.Success = false;
+                result.StatementsExecuted = 0;
+            }
+            _logger.LogWarning("{Message}", CoreStrings.Get("Deploy_RolledBack"));
+            progress?.Report(CoreStrings.Get("Deploy_RolledBack"));
+        }
+    }
+
+    private async Task<DeployResult> ExecuteGroupInTransactionAsync(
+        DeployGroup group, NpgsqlConnection conn, NpgsqlTransaction tx,
+        IProgress<string>? progress, CancellationToken ct)
+    {
+        if (group.Statements.Count == 0)
         {
             return new DeployResult
             {
@@ -43,10 +127,6 @@ public class DeployExecutor : IDeployExecutor
 
         var sw = Stopwatch.StartNew();
         int executed = 0;
-
-        await using var conn = new NpgsqlConnection(_connectionString);
-        await conn.OpenAsync(ct);
-        await using var tx = await conn.BeginTransactionAsync(ct);
 
         try
         {
@@ -66,10 +146,9 @@ public class DeployExecutor : IDeployExecutor
                 executed++;
             }
 
-            await tx.CommitAsync(ct);
             sw.Stop();
 
-            _logger.LogInformation("[OK] {Group}: {Count} statement(s) executed ({Duration:F1}s)",
+            _logger.LogInformation("[PENDING COMMIT] {Group}: {Count} statement(s) executed ({Duration:F1}s)",
                 group.Name, executed, sw.Elapsed.TotalSeconds);
 
             return new DeployResult
@@ -82,8 +161,6 @@ public class DeployExecutor : IDeployExecutor
         }
         catch (OperationCanceledException)
         {
-            try { await tx.RollbackAsync(CancellationToken.None); }
-            catch (Exception rbEx) { _logger.LogWarning(rbEx, "Rollback failed"); }
             sw.Stop();
             _logger.LogWarning("[CANCEL] {Group}: deployment cancelled by user", group.Name);
 
@@ -97,8 +174,6 @@ public class DeployExecutor : IDeployExecutor
         }
         catch (Exception ex)
         {
-            try { await tx.RollbackAsync(CancellationToken.None); }
-            catch (Exception rbEx) { _logger.LogWarning(rbEx, "Rollback failed"); }
             sw.Stop();
 
             // 偷湋是否為 extension 導致的類別/函數不存在錯誤，給予更清楚的提示

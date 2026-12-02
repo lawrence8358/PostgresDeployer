@@ -8,6 +8,9 @@ using PostgresDeployer.Core.Models;
 /// </summary>
 public interface ISchemaIntrospector
 {
+    /// <summary>以來源欄位型別與 CHECK 在暫存表取得伺服器正規化定義，結束後回滾。</summary>
+    Task CanonicalizeChecksAsync(IEnumerable<TableSchema> tables, CancellationToken ct = default);
+
     /// <summary>取得 public schema 下所有 BASE TABLE 名稱</summary>
     Task<List<string>> GetTableNamesAsync(CancellationToken ct = default);
 

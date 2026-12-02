@@ -73,6 +73,7 @@ public static class DeployCommand
             Console.WriteLine($"Target:   {settings.Connection.Host}:{settings.Connection.Port}/{settings.Connection.Database}");
             Console.WriteLine($"Username: {settings.Connection.Username}");
             Console.WriteLine($"Schema:   {settings.Paths.Schema}");
+            Console.WriteLine("Transaction: entire deployment (all groups commit together; any failure rolls back all groups)");
             Console.WriteLine();
 
             // 5. 若啟用 CreateDatabaseIfNotExists，先確保資料庫存在
@@ -214,6 +215,9 @@ public static class DeployCommand
                         ChangeType.CreateForeignKey => "[+FK]   ",
                         ChangeType.DropForeignKey => "[-FK]   ",
                         ChangeType.RecreateForeignKey => "[~FK]   ",
+                        ChangeType.CreateCheckConstraint => "[+CHECK]",
+                        ChangeType.DropCheckConstraint => "[-CHECK]",
+                        ChangeType.RecreateCheckConstraint => "[~CHECK]",
                         _ => "[?]     "
                     };
                     Console.WriteLine($"    {prefix} {change.Description}");
@@ -261,7 +265,7 @@ public static class DeployCommand
             }
             else
             {
-                Console.WriteLine($"  [FAIL]  {result.GroupName}: {result.ErrorMessage}");
+                Console.WriteLine($"  {(result.RolledBack ? "[ROLLBACK]" : "[FAIL]")}  {result.GroupName}: {result.ErrorMessage}");
                 if (result.FailedSql != null)
                 {
                     var failSql = result.FailedSql.Length > 100

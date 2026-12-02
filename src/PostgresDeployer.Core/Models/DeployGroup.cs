@@ -1,7 +1,7 @@
 namespace PostgresDeployer.Core.Models;
 
 /// <summary>
-/// 部署群組。同一群組的 SQL 語句在同一個交易中執行。
+/// 部署群組。完整部署的所有群組共用同一個交易。
 /// </summary>
 public class DeployGroup
 {

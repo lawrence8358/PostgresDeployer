@@ -1,4 +1,4 @@
-﻿namespace PostgresDeployer.Core.Services;
+namespace PostgresDeployer.Core.Services;
 
 using System.Text.RegularExpressions;
 using PostgresDeployer.Core.Helpers;
@@ -130,7 +130,7 @@ public class SqlFileParser : ISqlFileParser
         var bodyContent = ExtractParenthesizedBlock(sql, openParenIndex);
 
         // ═══ Step 3: 分割欄位行 ═══
-        var lines = SplitAtTopLevelCommas(bodyContent);
+        var lines = SplitAtTopLevelCommas(ParseChecks(bodyContent, schema));
 
         // ═══ Step 4: 逐行解析 ═══
         foreach (var line in lines)
@@ -177,45 +177,54 @@ public class SqlFileParser : ISqlFileParser
         return schema;
     }
 
+    private static string ParseChecks(string body, TableSchema schema)
+    {
+        // Mask 保留位置，避免字串、註解或識別項裡的 CHECK／括號被當成語法。
+        var mask = SqlTextScanner.Mask(body);
+        var withoutChecks = body.ToCharArray();
+        foreach (Match match in Regex.Matches(mask,
+                     @"\b(?:CONSTRAINT\s+(?<name>""[^""]*""|[A-Za-z_][A-Za-z0-9_$]*)\s+)?CHECK\s*\(", RegexOptions.IgnoreCase))
+        {
+            var open = mask.IndexOf('(', match.Index);
+            var depth = 1;
+            var end = open + 1;
+            while (end < mask.Length && depth > 0)
+            {
+                if (mask[end] == '(') depth++;
+                if (mask[end] == ')') depth--;
+                end++;
+            }
+            if (depth != 0)
+                throw new InvalidOperationException($"Unclosed CHECK in {schema.TableName}");
+            var suffix = Regex.Match(mask[end..], @"^\s+NO\s+INHERIT\b", RegexOptions.IgnoreCase);
+            if (suffix.Success) end += suffix.Length;
+            var name = match.Groups["name"];
+            var checkStart = mask.IndexOf("CHECK", match.Index, StringComparison.OrdinalIgnoreCase);
+            schema.CheckConstraints.Add(new CheckConstraintDefinition
+            {
+                ConstraintName = !name.Success ? "" : body[name.Index] == '"'
+                    ? body[(name.Index + 1)..(name.Index + name.Length - 1)].Replace("\"\"", "\"")
+                    : body[name.Index..(name.Index + name.Length)].ToLowerInvariant(),
+                Definition = body[checkStart..end]
+            });
+            // CHECK 裡的 IS NOT NULL／DEFAULT 等不可被誤讀為欄位修飾詞。
+            Array.Fill(withoutChecks, ' ', match.Index, end - match.Index);
+        }
+        return new string(withoutChecks);
+    }
+
     /// <summary>
     /// 擷取括號區塊內容（不含外層括號）。
     /// </summary>
     private static string ExtractParenthesizedBlock(string sql, int openParenIndex)
     {
+        var mask = SqlTextScanner.Mask(sql);
         int depth = 0;
-        bool inQuote = false;
-
-        for (int i = openParenIndex; i < sql.Length; i++)
+        for (int i = openParenIndex; i < mask.Length; i++)
         {
-            var ch = sql[i];
-
-            if (ch == '\'')
-            {
-                if (inQuote)
-                {
-                    // Handle escaped quote ('')
-                    if (i + 1 < sql.Length && sql[i + 1] == '\'')
-                        i++; // Skip escaped quote
-                    else
-                        inQuote = false;
-                }
-                else
-                {
-                    inQuote = true;
-                }
-                continue;
-            }
-
-            if (!inQuote)
-            {
-                if (ch == '(') depth++;
-                else if (ch == ')')
-                {
-                    depth--;
-                    if (depth == 0)
-                        return sql[(openParenIndex + 1)..i];
-                }
-            }
+            if (mask[i] == '(') depth++;
+            else if (mask[i] == ')' && --depth == 0)
+                return sql[(openParenIndex + 1)..i];
         }
 
         throw new InvalidOperationException("無法找到匹配的右括號。");
@@ -227,46 +236,20 @@ public class SqlFileParser : ISqlFileParser
     private static List<string> SplitAtTopLevelCommas(string content)
     {
         var result = new List<string>();
+        var mask = SqlTextScanner.Mask(content);
         int depth = 0;
-        bool inQuote = false;
         int start = 0;
-
-        for (int i = 0; i < content.Length; i++)
+        for (int i = 0; i < mask.Length; i++)
         {
-            var ch = content[i];
-
-            if (ch == '\'')
+            if (mask[i] == '(' || mask[i] == '[') depth++;
+            else if (mask[i] == ')' || mask[i] == ']') depth--;
+            else if (mask[i] == ',' && depth == 0)
             {
-                if (inQuote)
-                {
-                    // Handle escaped quote ('')
-                    if (i + 1 < content.Length && content[i + 1] == '\'')
-                        i++; // Skip escaped quote
-                    else
-                        inQuote = false;
-                }
-                else
-                {
-                    inQuote = true;
-                }
-                continue;
-            }
-
-            if (!inQuote)
-            {
-                if (ch == '(') depth++;
-                else if (ch == ')') depth--;
-                else if (ch == ',' && depth == 0)
-                {
-                    result.Add(content[start..i]);
-                    start = i + 1;
-                }
+                result.Add(content[start..i]);
+                start = i + 1;
             }
         }
-
-        if (start < content.Length)
-            result.Add(content[start..]);
-
+        if (start < content.Length) result.Add(content[start..]);
         return result;
     }
 

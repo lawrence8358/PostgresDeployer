@@ -301,7 +301,63 @@ public class SchemaIntrospector : ISchemaIntrospector
             }
         }
 
+        schema.CheckConstraints = await ReadChecksAsync(conn, null, $"public.\"{tableName.Replace("\"", "\"\"")}\"", ct);
         return schema;
+    }
+
+    private static async Task<List<CheckConstraintDefinition>> ReadChecksAsync(
+        NpgsqlConnection conn, NpgsqlTransaction? tx, string relation, CancellationToken ct)
+    {
+        await using var cmd = new NpgsqlCommand("""
+            SELECT conname, pg_get_constraintdef(oid, false)
+            FROM pg_constraint WHERE conrelid = to_regclass(@relation) AND contype = 'c'
+            ORDER BY conname
+            """, conn, tx);
+        cmd.Parameters.AddWithValue("relation", relation);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        var checks = new List<CheckConstraintDefinition>();
+        while (await reader.ReadAsync(ct))
+            checks.Add(new CheckConstraintDefinition
+            {
+                ConstraintName = reader.GetString(0),
+                Definition = reader.GetString(1),
+                CanonicalDefinition = reader.GetString(1)
+            });
+        return checks;
+    }
+
+    /// <summary>
+    /// 在 pg_temp 以來源欄位型別建立空表，讓伺服器統一改寫 IN／ANY、cast 與括號。
+    /// 保留原表名，讓未命名 CHECK 也取得與正式 CREATE TABLE 相同的自動名稱。
+    /// 僅執行欄位型別與 CHECK，不執行來源腳本；所有暫存物件一律回滾。
+    /// </summary>
+    public async Task CanonicalizeChecksAsync(IEnumerable<TableSchema> tables, CancellationToken ct = default)
+    {
+        var candidates = tables.Where(t => t.CheckConstraints.Count > 0).ToList();
+        if (candidates.Count == 0) return;
+        await using var conn = new NpgsqlConnection(_connectionString);
+        await conn.OpenAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        foreach (var table in candidates)
+        {
+            static string Q(string name) => "\"" + name.Replace("\"", "\"\"") + "\"";
+            var columns = table.Columns.Select(c => $"{Q(c.Name)} {c.RawType}");
+            var checks = table.CheckConstraints.Select(c =>
+                (c.ConstraintName.Length > 0 ? $"CONSTRAINT {Q(c.ConstraintName)} " : "") + c.Definition);
+            try
+            {
+                await ExecuteAsync(conn, tx,
+                    $"CREATE TEMP TABLE {Q(table.TableName)} ({string.Join(", ", columns.Concat(checks))})", ct);
+                table.CheckConstraints = await ReadChecksAsync(conn, tx, $"pg_temp.{Q(table.TableName)}", ct);
+                await ExecuteAsync(conn, tx, $"DROP TABLE pg_temp.{Q(table.TableName)}", ct);
+            }
+            catch (PostgresException ex)
+            {
+                throw new InvalidOperationException(
+                    $"Cannot canonicalize CHECK constraints for {table.TableName}; ensure referenced types/functions already exist. {ex.MessageText}", ex);
+            }
+        }
+        await tx.RollbackAsync(ct);
     }
 
     public async Task<Dictionary<string, TableSchema>> GetAllTableSchemasAsync(CancellationToken ct = default)

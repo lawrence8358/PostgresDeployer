@@ -20,7 +20,7 @@ public interface IDeployOrchestrator
         CancellationToken ct = default);
 
     /// <summary>
-    /// 執行部署計畫。依群組順序逐一執行，每個群組在獨立交易中。
+    /// 執行部署計畫。依群組順序在同一交易內執行；任一群組失敗或取消，全部回滾。
     /// </summary>
     /// <param name="settings">部署設定</param>
     /// <param name="plan">由 AnalyzeAsync 產生的部署計畫</param>

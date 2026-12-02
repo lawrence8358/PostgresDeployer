@@ -61,4 +61,8 @@ public enum ChangeType
     /// 直接 CREATE OR REPLACE VIEW，不需要 DROP（不會連帶刪除依賴此 View 的物件）
     /// </summary>
     ExtendView,
+
+    CreateCheckConstraint,
+    DropCheckConstraint,
+    RecreateCheckConstraint,
 }

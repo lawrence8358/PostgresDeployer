@@ -110,4 +110,9 @@
   <data name="Diff_ConstraintIndexConflict" xml:space="preserve">
     <value>索引「{0}」由約束「{1}」擁有，且與 SQL 定義不同。請明確調整約束，不能獨立刪除或重建其底層索引。</value>
   </data>
+<data name="Diff_AddCheck" xml:space="preserve"><value>新增 CHECK 約束「{0}」（資料表「{1}」）</value></data>
+<data name="Diff_DropCheck" xml:space="preserve"><value>刪除 CHECK 約束「{0}」（資料表「{1}」，來源未定義）</value></data>
+<data name="Diff_RecreateCheck" xml:space="preserve"><value>重建 CHECK 約束「{0}」（資料表「{1}」，定義已變更）</value></data>
+<data name="Deploy_RolledBack" xml:space="preserve"><value>完整部署交易已回滾，所有群組皆未提交。</value></data>
+<data name="Deploy_TransactionControl" xml:space="preserve"><value>部署腳本不得包含交易控制語句，交易由部署工具統一管理。</value></data>
 </root>

@@ -8,7 +8,7 @@ public class DeployOptions
     /// <summary>是否執行 Seed Data（Scripts 目錄下的 MERGE 語句）</summary>
     public bool ExecuteSeedData { get; set; } = true;
 
-    /// <summary>發生錯誤時是否停止後續群組的執行</summary>
+    /// <summary>發生錯誤時是否停止後續群組；false 以 savepoint 繼續收集錯誤，但最後仍整體回滾。</summary>
     public bool StopOnError { get; set; } = true;
 
     /// <summary>

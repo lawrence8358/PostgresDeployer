@@ -39,9 +39,32 @@ public class SchemaDiffer : ISchemaDiffer
             ComparePrimaryKey(desiredTable, actualTable, changes);
             CompareIndexes(desiredTable, actualTable, changes);
             CompareForeignKeys(desiredTable, actualTable, changes);
+            CompareChecks(desiredTable, actualTable, changes);
         }
 
         return changes;
+    }
+
+    private static void CompareChecks(TableSchema desired, TableSchema actual, List<SchemaChange> changes)
+    {
+        var actualChecks = actual.CheckConstraints.ToDictionary(c => c.ConstraintName, StringComparer.Ordinal);
+        foreach (var check in desired.CheckConstraints)
+        {
+            if (!actualChecks.TryGetValue(check.ConstraintName, out var existing))
+                Add(ChangeType.CreateCheckConstraint, check.ConstraintName, "Diff_AddCheck");
+            else if (!string.Equals(check.CanonicalDefinition ?? check.Definition,
+                         existing.CanonicalDefinition ?? existing.Definition, StringComparison.Ordinal))
+                Add(ChangeType.RecreateCheckConstraint, check.ConstraintName, "Diff_RecreateCheck");
+        }
+        var names = desired.CheckConstraints.Select(c => c.ConstraintName).ToHashSet(StringComparer.Ordinal);
+        foreach (var check in actual.CheckConstraints.Where(c => !names.Contains(c.ConstraintName)))
+            Add(ChangeType.DropCheckConstraint, check.ConstraintName, "Diff_DropCheck");
+
+        void Add(ChangeType type, string name, string resource) => changes.Add(new SchemaChange
+        {
+            Type = type, EntityName = desired.TableName, ColumnName = name,
+            Description = CoreStrings.Format(resource, name, desired.TableName)
+        });
     }
 
     private void CompareTableComment(TableSchema desired, TableSchema actual, List<SchemaChange> changes)

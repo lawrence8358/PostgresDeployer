@@ -192,10 +192,13 @@ Orchestrator 以 `(Schema == "public", Name)` 比對 schema 目錄中的 View，
 | `DropForeignKey` | 刪除外鍵約束 | ✓ |
 | `RecreateForeignKey` | 重建外鍵約束 | ✓ |
 | `ExtendView` | 擴充視圖：只在尾端新增欄位，直接 `CREATE OR REPLACE VIEW`，不 DROP | |
+| `CreateCheckConstraint` | 新增 CHECK 約束 | |
+| `DropCheckConstraint` | 刪除來源已移除的 CHECK | |
+| `RecreateCheckConstraint` | 同名 CHECK 定義變更，DROP 後重建 | |
 
 > `ChangeType` 新增成員一律加在 enum 最後，避免改變既有成員的數值。
 
-> **Table Changes 群組的語句順序**：外鍵的 `DROP CONSTRAINT`（`DropForeignKey`、`RecreateForeignKey` 的 DROP 部分）排最前，接著是主鍵的 `DROP CONSTRAINT`（`RecreatePrimaryKey` 的 DROP 部分），其餘語句依差異順序在後。原因是 PostgreSQL 的 `DROP COLUMN` 會自動刪除該欄位上的約束，若先刪欄位再刪約束會報 `42704 constraint does not exist`。
+> **Table Changes 群組的語句順序**：外鍵的 `DROP CONSTRAINT`（`DropForeignKey`、`RecreateForeignKey` 的 DROP 部分）排最前，接著是主鍵的 `DROP CONSTRAINT`（`RecreatePrimaryKey` 的 DROP 部分），接著是 CHECK 的 `DROP CONSTRAINT`（刪除或重建的 DROP 部分），其餘語句依差異順序在後。原因是 PostgreSQL 的 `DROP COLUMN` 會自動刪除該欄位上的約束，若先刪欄位再刪約束會報 `42704 constraint does not exist`。
 
 ## PathSettings 路徑結構
 
@@ -286,3 +289,20 @@ SQL 檔與 `pg_catalog` 對同一個索引的寫法可能不同（例如 `"Statu
 
 - [開發環境建置](dev-guide-getting-started.md)
 - [多語系開發指引](dev-guide-i18n.md)
+
+
+## CHECK 比對（v1.4.4）
+
+`TableSchema.CheckConstraints` 保存 `CheckConstraintDefinition`。Parser 以 `SqlTextScanner.Mask` 跳過註解／字串，擷取具名、未命名及 inline CHECK；移除 CHECK 片段後才解析欄位，避免 `CHECK (x IS NOT NULL)` 被誤讀為欄位 NOT NULL。
+
+Introspector 從 `pg_constraint` 的 `contype = 'c'` 讀取名稱與 `pg_get_constraintdef(oid, false)`。對既有表，分析用來源欄位型別與 CHECK 建立空的 `pg_temp` 表，讀回相同伺服器的 canonical definition；使用原表名讓未命名約束取得一致的預設名稱，最後全部回滾。不以刪括號、刪 cast 或改大小寫猜測等價。無 `TEMP` 或相依型別／函數不存在時停止分析。另寫的 `ALTER TABLE ... ADD CHECK` 不在解析範圍。
+
+Differ 依名稱產生新增／刪除／重建，Orchestrator 將 CHECK DROP 排在欄位變更之前，ADD 排在欄位變更後、Init Data 前。重建的 `SchemaChange.Sql` 同時含 DROP 與 ADD，供 diff／WPF 預覽；CLI dry-run 顯示 `[+CHECK]`／`[-CHECK]`／`[~CHECK]`。
+
+## 完整部署交易（v1.4.4）
+
+`DeployExecutor.ExecutePlanAsync` 擁有同一 `NpgsqlConnection`／`NpgsqlTransaction`，所有群組完成才 COMMIT；任一失敗或取消即整體 ROLLBACK。群組成功訊息為 PENDING COMMIT；回滾後所有結果 `Success=false`、`RolledBack=true`、`StatementsExecuted=0`。無變更不連線。
+
+每個群組有 savepoint；`StopOnError=false` 失敗時退回該 savepoint，再收集後續錯誤，最終仍整體回滾。執行前逐條掃描拒絕腳本中的交易控制，避免腳本自行提交。`ExecuteGroupAsync` 以單一群組呼叫同一引擎，維持原有公開介面。
+
+交易涵蓋 pgcrypto／postgis 的 CREATE EXTENSION。交易不相容 SQL 由 PostgreSQL 拒絕並整體回滾，不在交易外重試；既有表索引生成器的移除 CONCURRENTLY 行為維持不變，原始新表／種子腳本不改寫。自動建庫仍在交易外；既有 sequence 的值及對外部系統的副作用不受 PostgreSQL 回滾保障。長交易會延長 DDL 鎖持有時間。RunScript 仍為計畫紀錄，不表示 SQL 已提交，手動重播須自行管理交易與遇錯停止。

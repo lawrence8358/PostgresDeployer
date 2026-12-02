@@ -4,6 +4,36 @@ using PostgresDeployer.Core.Services;
 
 public class SqlFileParserTests
 {
+    [Fact]
+    public void ParseTableSql_CheckNamesCommentsAndInlineCheck_ArePreserved()
+    {
+        const string sql = """
+            CREATE TABLE "T" (
+                "Kind" INT CONSTRAINT inline_kind CHECK ("Kind" IS NOT NULL),
+                CONSTRAINT /* naming */ "CK_""Kind" CHECK ("Kind" IN (0,1,2)),
+                CONSTRAINT MiXeD CHECK ("Kind" > 0)
+            );
+            """;
+        var table = new SqlFileParser().ParseTableSql(sql);
+        Assert.True(Assert.Single(table.Columns).IsNullable);
+        Assert.Equal(["inline_kind", "CK_\"Kind", "mixed"], table.CheckConstraints.Select(c => c.ConstraintName));
+        Assert.Equal("CHECK (\"Kind\" IN (0,1,2))", table.CheckConstraints[1].Definition);
+    }
+
+    [Fact]
+    public void ParseTableSql_CheckWithUnbalancedCommentParentheses_ParsesCompleteBody()
+    {
+        const string sql = """
+            CREATE TABLE "T" (
+                "Kind" INT,
+                CONSTRAINT "CK_Kind" CHECK (/* unmatched ( */ "Kind" IN (0,1,2))
+            );
+            """;
+        var table = new SqlFileParser().ParseTableSql(sql);
+        Assert.Equal("CK_Kind", Assert.Single(table.CheckConstraints).ConstraintName);
+        Assert.Single(table.Columns);
+    }
+
     private readonly SqlFileParser _parser = new();
 
     private string GetTestDataPath(string fileName)

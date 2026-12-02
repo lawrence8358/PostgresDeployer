@@ -183,7 +183,7 @@ public class SqlFileParser : ISqlFileParser
         var mask = SqlTextScanner.Mask(body);
         var withoutChecks = body.ToCharArray();
         foreach (Match match in Regex.Matches(mask,
-                     @"\b(?:CONSTRAINT\s+(?<name>""[^""]*""|[A-Za-z_][A-Za-z0-9_$]*)\s+)?CHECK\s*\(", RegexOptions.IgnoreCase))
+                     @"\b(?:CONSTRAINT\s+(?<name>""[^""]*""|[A-Za-z_][A-Za-z0-9_$]*)\s+)?(?<check>CHECK)\s*\(", RegexOptions.IgnoreCase))
         {
             var open = mask.IndexOf('(', match.Index);
             var depth = 1;
@@ -199,7 +199,7 @@ public class SqlFileParser : ISqlFileParser
             var suffix = Regex.Match(mask[end..], @"^\s+NO\s+INHERIT\b", RegexOptions.IgnoreCase);
             if (suffix.Success) end += suffix.Length;
             var name = match.Groups["name"];
-            var checkStart = mask.IndexOf("CHECK", match.Index, StringComparison.OrdinalIgnoreCase);
+            var checkStart = match.Groups["check"].Index;
             schema.CheckConstraints.Add(new CheckConstraintDefinition
             {
                 ConstraintName = !name.Success ? "" : body[name.Index] == '"'

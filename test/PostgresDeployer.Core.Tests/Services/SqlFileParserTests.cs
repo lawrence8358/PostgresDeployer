@@ -9,14 +9,15 @@ public class SqlFileParserTests
     {
         const string sql = """
             CREATE TABLE "T" (
-                "Kind" INT CONSTRAINT inline_kind CHECK ("Kind" IS NOT NULL),
+                "Kind" INT CONSTRAINT inline_check_kind CHECK ("Kind" IS NOT NULL),
                 CONSTRAINT /* naming */ "CK_""Kind" CHECK ("Kind" IN (0,1,2)),
                 CONSTRAINT MiXeD CHECK ("Kind" > 0)
             );
             """;
         var table = new SqlFileParser().ParseTableSql(sql);
         Assert.True(Assert.Single(table.Columns).IsNullable);
-        Assert.Equal(["inline_kind", "CK_\"Kind", "mixed"], table.CheckConstraints.Select(c => c.ConstraintName));
+        Assert.Equal(["inline_check_kind", "CK_\"Kind", "mixed"], table.CheckConstraints.Select(c => c.ConstraintName));
+        Assert.Equal("CHECK (\"Kind\" IS NOT NULL)", table.CheckConstraints[0].Definition);
         Assert.Equal("CHECK (\"Kind\" IN (0,1,2))", table.CheckConstraints[1].Definition);
     }
 

@@ -33,7 +33,14 @@ public static class DeployCommand
         // 1. 合併設定
         var settings = SettingsMerger.Merge(args);
         settings.Options.StopOnError = stopOnError;
-        ApplyOnlyFilter(settings, only);
+        var scope = only.ToLowerInvariant() switch
+        {
+            "all" => DeploymentScope.All,
+            "tables" => DeploymentScope.Tables,
+            "views" => DeploymentScope.Views,
+            "seeds" => DeploymentScope.Seeds,
+            _ => throw new ArgumentException("Invalid --only value. Expected tables, views, seeds, or all.")
+        };
 
         // 2. 驗證必要參數
         if (string.IsNullOrEmpty(settings.Connection.Database))
@@ -87,7 +94,7 @@ public static class DeployCommand
 
             // 7. 分析差異
             var orchestrator = new DeployOrchestrator(logger, loggerFactory);
-            var plan = await orchestrator.AnalyzeAsync(settings);
+            var plan = await orchestrator.AnalyzeAsync(settings, scope);
 
             // 8. 顯示變更摘要
             await PrintPlanSummaryAsync(plan);
@@ -153,19 +160,6 @@ public static class DeployCommand
         {
             if (logWriter != null)
                 await logWriter.DisposeAsync();
-        }
-    }
-
-    private static void ApplyOnlyFilter(DeploySettings settings, string only)
-    {
-        switch (only.ToLowerInvariant())
-        {
-            case "tables":
-                settings.Options.ExecuteSeedData = false;
-                break;
-            case "seeds":
-                settings.Options.ExecuteSeedData = true;
-                break;
         }
     }
 

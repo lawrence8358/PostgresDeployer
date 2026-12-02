@@ -22,6 +22,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\PostgresDeployer.Cli\PostgresDeployer.Cli.csproj" />
+    <Compile Include="../PostgresDeployer.Core.Tests/Integration/TestDatabase.cs" Link="Integration/TestDatabase.cs" />
+    <Compile Include="../PostgresDeployer.Core.Tests/Integration/PostgresFactAttribute.cs" Link="Integration/PostgresFactAttribute.cs" />
   </ItemGroup>
 
   <ItemGroup>

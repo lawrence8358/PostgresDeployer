@@ -2,6 +2,8 @@
 
 # PostgresDeployer
 
+Current version: **1.4.3** ([release notes](docs/release-notes/v1.4.3.md)).
+
 ![.NET 10.0](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16+-336791?logo=postgresql)
 ![Platform](https://img.shields.io/badge/Platform-Windows-0078D6?logo=windows)
@@ -80,8 +82,8 @@ PostgresDeployer takes the **desired state** approach:
 
 Download the latest release from the [Releases](https://github.com/lawrence8358/PostgresDeployer/releases) page:
 
-- `cli-win-x64.zip` — CLI (command-line)
-- `wpf-win-x64.zip` — WPF desktop application
+- `cli.zip` — CLI (Windows x64; requires .NET 10.0 Runtime)
+- `wpf.zip` — WPF desktop application (Windows x64; requires .NET 10.0 Desktop Runtime)
 
 ## Quick Start: Sample Project
 
@@ -180,6 +182,17 @@ All commands accept connection parameters that override the config file:
 | `--schema` | Schema DDL directory path (contains Tables/, Views/, Functions/, etc.) |
 | `--init-data` | Seed data directory path |
 | `--extensions` | PostgreSQL extensions to ensure (comma-separated) |
+
+`--only` accepts one case-insensitive value; invalid values exit with code 1 before connecting. Preview, confirmation, execution and RunScript use the same scoped plan:
+
+| Value | Included groups |
+|-------|-----------------|
+| `all` | All groups; seeds still honor the config's `executeSeedData` |
+| `tables` | New Tables, Table Changes, Indexes |
+| `views` | Views and any required Drop Views (Pre-Alter); CASCADE protection still applies |
+| `seeds` | Only Init Data, even when the config sets `executeSeedData` to false; no schema definitions are parsed |
+
+Scoped deployments do not automatically deploy dependencies in other groups (including Extensions, Sequences, Functions and Procedures). Ensure those objects already exist; use `all` for table changes that require dropping and rebuilding dependent views. `diff` shows the full plan; use `deploy --dry-run --only seeds` (or `tables` / `views`) to preview a scope.
 
 **Run Script Output**
 After each successful deployment, PostgresDeployer automatically saves the full SQL executed in this run to a timestamped file under the `RunScripts/` directory beside the executable:
@@ -390,6 +403,8 @@ All changes are detected automatically and applied in the correct order:
 > **Index comparison** — when an index in a SQL file is written differently from how PostgreSQL stores it (e.g. `IN (...)` in a partial-index `WHERE`, expression indexes), the analysis asks PostgreSQL to normalize it by creating the index on a temporary table inside a transaction that is then rolled back (nothing is left behind). This also happens during `--dry-run` / `diff`, so the database user needs the `TEMP` privilege; without it, the SQL text is compared as written and the index may be reported as `[~IDX]`. `CREATE INDEX CONCURRENTLY` in a SQL file is applied without `CONCURRENTLY`, because deployment groups run inside a transaction.
 
 ## Contributing
+
+Constraint-owned indexes are managed with their constraints: PRIMARY KEY indexes are excluded from standalone index comparison, and UNIQUE / EXCLUDE backing indexes are never independently dropped. An equivalent same-name source `CREATE UNIQUE INDEX` can match a target UNIQUE backing index; conflicting definitions stop analysis rather than scheduling an invalid rebuild. This release does not add general UNIQUE / EXCLUDE constraint migration support.
 
 See [docs/](docs/) for developer guides.
 

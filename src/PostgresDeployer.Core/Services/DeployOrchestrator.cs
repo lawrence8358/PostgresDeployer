@@ -23,8 +23,14 @@ public class DeployOrchestrator : IDeployOrchestrator
         _loggerFactory = loggerFactory;
     }
 
-    public async Task<DeployPlan> AnalyzeAsync(DeploySettings settings, CancellationToken ct = default)
+    public Task<DeployPlan> AnalyzeAsync(DeploySettings settings, CancellationToken ct = default) =>
+        AnalyzeAsync(settings, DeploymentScope.All, ct);
+
+    public async Task<DeployPlan> AnalyzeAsync(
+        DeploySettings settings, DeploymentScope scope, CancellationToken ct = default)
     {
+        if (!Enum.IsDefined(scope))
+            throw new ArgumentOutOfRangeException(nameof(scope));
         var plan = new DeployPlan();
         var parser = new SqlFileParser();
         var introspector = new SchemaIntrospector(settings.Connection.ToConnectionString());
@@ -32,12 +38,19 @@ public class DeployOrchestrator : IDeployOrchestrator
         var generator = new SqlGenerator();
         var paths = settings.Paths;
 
+        // seeds 不解析或比較任何 schema 定義，避免無關的 DDL／阻擋影響種子部署。
+        if (scope == DeploymentScope.Seeds)
+        {
+            AddSeedGroup(plan, parser, paths);
+            return plan;
+        }
+
         // ═══ Phase 1: 解析 SQL 定義檔 ═══
         _logger.LogInformation("Parsing SQL definition files...");
 
         // Extensions
         var extGroup = new DeployGroup { Name = "Extensions" };
-        foreach (var ext in settings.Extensions)
+        foreach (var ext in scope == DeploymentScope.All ? settings.Extensions : [])
         {
             extGroup.Statements.Add($"CREATE EXTENSION IF NOT EXISTS \"{ext}\";");
             extGroup.StatementLabels.Add(ext);
@@ -59,6 +72,9 @@ public class DeployOrchestrator : IDeployOrchestrator
         {
             ct.ThrowIfCancellationRequested();
             var fileType = SqlSchemaDetector.Detect(content);
+            if (scope == DeploymentScope.Tables && fileType != SchemaFileType.Table ||
+                scope == DeploymentScope.Views && fileType != SchemaFileType.View)
+                continue;
             switch (fileType)
             {
                 case Models.SchemaFileType.Sequence:
@@ -463,20 +479,8 @@ public class DeployOrchestrator : IDeployOrchestrator
         }
 
         // Init Data
-        if (settings.Options.ExecuteSeedData)
-        {
-            var seedFiles = parser.ReadSqlFiles(paths.InitData);
-            if (seedFiles.Count > 0)
-            {
-                var seedGroup = new DeployGroup { Name = "Init Data" };
-                foreach (var (fileName, content) in seedFiles)
-                {
-                    seedGroup.Statements.Add(content);
-                    seedGroup.StatementLabels.Add(fileName);
-                }
-                plan.Groups.Add(seedGroup);
-            }
-        }
+        if (scope == DeploymentScope.All && settings.Options.ExecuteSeedData)
+            AddSeedGroup(plan, parser, paths);
 
         // CASCADE 會刪除 schema 目錄外物件的變更：依設定分流為阻擋項目或注意事項
         ApplyCascadeDropPolicy(plan, settings.Options, _logger);
@@ -486,6 +490,18 @@ public class DeployOrchestrator : IDeployOrchestrator
             plan.Groups.Count, plan.TotalStatements, plan.Cautions.Count, plan.Blockers.Count);
 
         return plan;
+    }
+
+    private static void AddSeedGroup(DeployPlan plan, SqlFileParser parser, PathSettings paths)
+    {
+        var seedGroup = new DeployGroup { Name = "Init Data" };
+        foreach (var (fileName, content) in parser.ReadSqlFiles(paths.InitData))
+        {
+            seedGroup.Statements.Add(content);
+            seedGroup.StatementLabels.Add(fileName);
+        }
+        if (seedGroup.Statements.Count > 0)
+            plan.Groups.Add(seedGroup);
     }
 
     public async Task<List<DeployResult>> ExecuteAsync(

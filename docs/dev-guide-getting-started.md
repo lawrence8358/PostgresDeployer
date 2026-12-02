@@ -72,7 +72,7 @@ dotnet run --project src/PostgresDeployer.Wpf/
 dotnet test PostgresDeployer.sln
 ```
 
-未設定 `PGD_TEST_CONNECTION` 時，需要 PostgreSQL 的整合測試（`test/PostgresDeployer.Core.Tests/Integration/`，標記為 `[PostgresFact]`）會顯示為 **Skipped**，其餘單元測試照常執行。
+未設定 `PGD_TEST_CONNECTION` 時，需要 PostgreSQL 的整合測試（Core 與 CLI 測試專案的 `Integration/`，標記為 `[PostgresFact]`）會顯示為 **Skipped**，其餘單元測試照常執行。CLI 整合測試透過實際 CLI 子行程驗證參數解析、dry-run 與群組執行；共用 Core 測試的拋棄式資料庫 helper。
 
 ### 整合測試（需要 PostgreSQL，建議用 Docker）
 
@@ -97,29 +97,29 @@ docker rm -f pgd-test-pg
 
 ## 發布
 
-### CLI（Self-contained，單一執行檔）
+### CLI（與 v1.4.2 相同的 Framework-dependent Windows x64 發行）
 
 ```bash
 dotnet publish src/PostgresDeployer.Cli/ \
   -c Release \
   -r win-x64 \
-  --self-contained true \
-  -p:PublishSingleFile=true \
+  --self-contained false \
   -o ./publish/cli
 ```
 
-### WPF（Self-contained）
+### WPF（Framework-dependent Windows x64）
 
 ```bash
 dotnet publish src/PostgresDeployer.Wpf/ \
   -c Release \
   -r win-x64 \
-  --self-contained true \
-  -p:PublishSingleFile=true \
+  --self-contained false \
   -o ./publish/wpf
 ```
 
 ## VS Code 設定
+
+將 `publish/cli` 與 `publish/wpf` 內所有檔案分別打包成 `cli.zip`、`wpf.zip`（執行檔位於 ZIP 根目錄），隨版本 tag 發布 GitHub Release。CLI 需要 .NET 10.0 Runtime，WPF 需要 .NET 10.0 Desktop Runtime。
 
 `.vscode/` 目錄已包含：
 

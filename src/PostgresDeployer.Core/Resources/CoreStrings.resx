@@ -107,4 +107,7 @@
   <!-- DeployOrchestrator: progress messages -->
   <data name="Deploy_Progress" xml:space="preserve"><value>[{0}/{1}] Deploying {2}...</value></data>
 
+  <data name="Diff_ConstraintIndexConflict" xml:space="preserve">
+    <value>Index "{0}" is owned by constraint "{1}" and differs from the SQL definition. Change the constraint explicitly; its backing index cannot be dropped or rebuilt independently.</value>
+  </data>
 </root>

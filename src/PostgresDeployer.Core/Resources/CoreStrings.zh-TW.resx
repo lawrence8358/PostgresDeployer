@@ -107,4 +107,7 @@
   <!-- DeployOrchestrator -->
   <data name="Deploy_Progress" xml:space="preserve"><value>[{0}/{1}] 正在部署 {2}...</value></data>
 
+  <data name="Diff_ConstraintIndexConflict" xml:space="preserve">
+    <value>索引「{0}」由約束「{1}」擁有，且與 SQL 定義不同。請明確調整約束，不能獨立刪除或重建其底層索引。</value>
+  </data>
 </root>

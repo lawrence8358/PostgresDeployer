@@ -8,6 +8,9 @@ public class IndexDefinition
     /// <summary>索引名稱</summary>
     public string Name { get; set; } = "";
 
+    /// <summary>擁有此索引的約束名稱；null 表示可獨立管理的索引。</summary>
+    public string? ConstraintName { get; set; }
+
     /// <summary>索引包含的欄位清單（有序）</summary>
     public List<IndexColumn> Columns { get; set; } = [];
 

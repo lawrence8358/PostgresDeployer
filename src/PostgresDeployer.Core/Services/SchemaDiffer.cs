@@ -253,6 +253,10 @@ public class SchemaDiffer : ISchemaDiffer
             }
             else if (!IndexDefinitionComparer.Matches(desiredIdx, actualIdx))
             {
+                if (actualIdx.ConstraintName != null)
+                    throw new InvalidOperationException(CoreStrings.Format(
+                        "Diff_ConstraintIndexConflict", desiredIdx.Name, actualIdx.ConstraintName));
+
                 changes.Add(new SchemaChange
                 {
                     Type = ChangeType.RecreateIndex,
@@ -267,7 +271,7 @@ public class SchemaDiffer : ISchemaDiffer
         var desiredIdxNames = desired.Indexes.Select(i => i.Name).ToHashSet(StringComparer.Ordinal);
         foreach (var actualIdx in actual.Indexes)
         {
-            if (!desiredIdxNames.Contains(actualIdx.Name))
+            if (actualIdx.ConstraintName == null && !desiredIdxNames.Contains(actualIdx.Name))
             {
                 changes.Add(new SchemaChange
                 {

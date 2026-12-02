@@ -2,6 +2,8 @@
 
 # PostgresDeployer
 
+目前版本：**1.4.3**（[版本說明](docs/release-notes/v1.4.3.md)）。
+
 ![.NET 10.0](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16+-336791?logo=postgresql)
 ![Platform](https://img.shields.io/badge/Platform-Windows-0078D6?logo=windows)
@@ -80,8 +82,8 @@ PostgresDeployer 採用**期望狀態（Desired State）**方式：
 
 從 [Releases](https://github.com/lawrence8358/PostgresDeployer/releases) 頁面下載最新版本：
 
-- `cli-win-x64.zip` — CLI（命令列工具）
-- `wpf-win-x64.zip` — WPF 桌面應用程式
+- `cli.zip` — CLI（Windows x64，需 .NET 10.0 Runtime）
+- `wpf.zip` — WPF 桌面應用程式（Windows x64，需 .NET 10.0 Desktop Runtime）
 
 ## 快速體驗：範例專案
 
@@ -180,6 +182,17 @@ pgdeploy deploy --config PostgresDeployer.json --log-file deploy.log
 | `--schema` | Schema DDL 目錄路徑（包含 Tables/、Views/、Functions/ 等） |
 | `--init-data` | 種子資料目錄路徑 |
 | `--extensions` | 要確保安裝的 PostgreSQL Extension（逗號分隔）|
+
+`--only` 不分大小寫，只接受一個值；無效值會在連線前回傳 exit code 1。預覽、確認提示、實際執行與 RunScript 都使用相同範圍的計畫：
+
+| 值 | 包含群組 |
+|----|----------|
+| `all` | 所有群組；種子資料仍遵守設定檔的 `executeSeedData` |
+| `tables` | New Tables、Table Changes、Indexes |
+| `views` | Views，以及必要的 Drop Views (Pre-Alter)；CASCADE 阻擋規則仍有效 |
+| `seeds` | 僅 Init Data，即使設定檔的 `executeSeedData` 為 false 也會執行；不解析 Schema 定義 |
+
+限定範圍不會自動部署其他群組的相依物件（包括 Extensions、Sequences、Functions、Procedures）。請先確保所需物件存在；若資料表異動需要先刪除並重建相依 View，請使用 `all`。`diff` 顯示完整計畫；要預覽限定範圍，請使用 `deploy --dry-run --only seeds`（或 `tables`／`views`）。
 
 **部署紀錄（RunScript）**
 每次執行部署完成後，PostgresDeployer 會自動將本次實際執行的 SQL 語句，依執行順序合併輸出至執行程式目錄下的 `RunScripts/` 資料夾：
@@ -390,6 +403,8 @@ WPF 應用程式提供互動式的 Schema 部署與管理介面，與指令列�
 > **索引比對** — SQL 檔中的索引寫法與 PostgreSQL 儲存的寫法不同時（例如部分索引 `WHERE` 中的 `IN (...)`、運算式索引），分析階段會在交易內於暫存表建立同樣的索引，請 PostgreSQL 正規化後再比對，結束時整個交易回滾（不留下任何物件）。`--dry-run`／`diff` 也會這麼做，因此資料庫帳號需要 `TEMP` 權限；沒有權限時改以 SQL 原文比對，該索引可能顯示為 `[~IDX]`。SQL 檔中的 `CREATE INDEX CONCURRENTLY` 會去掉 `CONCURRENTLY` 後執行（部署群組在交易內執行）。
 
 ## 開發者文件
+
+約束索引由其約束管理：PRIMARY KEY 索引不參與獨立索引比對，UNIQUE／EXCLUDE 的底層索引也不會被獨立刪除。來源同名且等價的 `CREATE UNIQUE INDEX` 可對應目標 UNIQUE 約束索引；定義衝突時會停止分析，避免產生無法執行的重建。本版未新增通用 UNIQUE／EXCLUDE 約束遷移功能。
 
 請參閱 [docs/](docs/) 目錄中的開發者指引。
 

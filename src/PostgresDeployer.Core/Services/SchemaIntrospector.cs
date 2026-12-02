@@ -30,7 +30,10 @@ public class SchemaIntrospector : ISchemaIntrospector
             ARRAY(SELECT pg_get_indexdef(ix.indexrelid, k, true)
                   FROM generate_series(1, ix.indnatts) AS k
                   ORDER BY k)                           AS column_defs,
-            pg_get_expr(ix.indpred, ix.indrelid, true)  AS predicate
+            pg_get_expr(ix.indpred, ix.indrelid, true)  AS predicate,
+            (SELECT con.conname FROM pg_constraint con
+             WHERE con.conindid = ix.indexrelid AND con.conrelid = ix.indrelid
+               AND con.contype IN ('p', 'u', 'x') LIMIT 1) AS constraint_name
         FROM pg_index ix
         JOIN pg_class i ON i.oid = ix.indexrelid
         JOIN pg_am am   ON am.oid = i.relam
@@ -651,6 +654,7 @@ public class SchemaIntrospector : ISchemaIntrospector
                 IsUnique = reader.GetBoolean(1),
                 Method = reader.GetString(2),
                 Predicate = reader.IsDBNull(6) ? null : reader.GetString(6),
+                ConstraintName = reader.IsDBNull(7) ? null : reader.GetString(7),
             };
 
             for (int k = 0; k < columnDefs.Length; k++)

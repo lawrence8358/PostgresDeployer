@@ -115,6 +115,7 @@ public class TableSchema
 public class IndexDefinition
 {
     public string Name { get; set; }
+    public string? ConstraintName { get; set; }          // 實際 DB 索引的擁有者（UNIQUE／EXCLUDE）；null 表示獨立索引
     public List<IndexColumn> Columns { get; set; }     // IndexColumn：Name、IsDescending、IsExpression（運算式／opclass／COLLATE）
     public bool IsUnique { get; set; }
     public string Method { get; set; }                 // 存取方法（btree、gin、gist…），小寫
@@ -260,6 +261,10 @@ WPF 採用 MVVM 架構（CommunityToolkit.Mvvm），依賴注入由 `Microsoft.E
 - 忽略 `nextval()` Sequence 與 IDENTITY 欄位預設值（不視為差異）
 
 ## 索引正規化
+
+`SchemaIntrospector` 透過 `pg_constraint.conindid = pg_index.indexrelid`、相同 `conrelid` 且 `contype IN ('p', 'u', 'x')` 取得擁有約束，避免把外鍵引用的索引誤認為由外鍵擁有。主鍵索引仍由主鍵流程處理；UNIQUE／EXCLUDE 索引保留於模型供同名來源索引比對，但 `SchemaDiffer` 不會為其產生 `DropIndex`。同名定義不一致時拋出明確錯誤，避免 `RecreateIndex` 嘗試刪除約束索引。這不代表支援一般 UNIQUE／EXCLUDE 約束遷移。
+
+CLI 將 `--only` 解析為 `DeploymentScope` 後呼叫 `AnalyzeAsync(settings, scope)`；原有介面使用 `All`，維持 WPF／diff 行為。`Seeds` 只建立 Init Data 群組，`Tables`／`Views` 在解析前依物件類型排除不相關定義，確保無關的 caution／blocker 不進入計畫。`Views` 保留必要的 Pre-Drop 與 CASCADE 阻擋；限定範圍不會自動加入其他類型的相依物件。預覽、確認、ExecuteAsync 與 RunScript 使用同一份計畫。
 
 SQL 檔與 `pg_catalog` 對同一個索引的寫法可能不同（例如 `"Status" IN ('a', 'b')` 會被 PostgreSQL 改寫為
 `("Status")::text = ANY (ARRAY[...])`、運算式索引的括號與型別轉換）。若直接比對文字，每次部署都會誤判為 `RecreateIndex`。

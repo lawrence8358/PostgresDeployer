@@ -7,6 +7,97 @@ using PostgresDeployer.Core.Models;
 public class CheckConstraintIntegrationTests
 {
     [PostgresFact]
+    public async Task NotValidCheck_IsStillDetectedAsChanged()
+    {
+        await using var db = await TestDatabase.CreateAsync();
+        using var schema = new TempSchemaDirectory();
+        await db.ExecuteAsync("""
+            CREATE TABLE "T" ("Value" INTEGER);
+            ALTER TABLE "T" ADD CONSTRAINT "CK_Value" CHECK ("Value" > 0) NOT VALID;
+            """);
+        schema.Write("T.sql", "CREATE TABLE \"T\" (\"Value\" INTEGER, CONSTRAINT \"CK_Value\" CHECK (\"Value\" > 0));");
+        var orchestrator = new DeployOrchestrator(NullLogger<DeployOrchestrator>.Instance);
+        var settings = db.CreateSettings(schema.Path);
+        var plan = await orchestrator.AnalyzeAsync(settings);
+        Assert.Equal(ChangeType.RecreateCheckConstraint, Assert.Single(plan.Groups.SelectMany(g => g.Changes)).Type);
+        Assert.All(await orchestrator.ExecuteAsync(settings, plan), r => Assert.True(r.Success, r.ErrorMessage));
+        Assert.False((await orchestrator.AnalyzeAsync(settings)).HasChanges);
+    }
+
+    [PostgresTheory]
+    [InlineData("VARCHAR(50)", "\"Value\" IN ('Package', 'Supplier')", "((\"Value\")::text = ANY (ARRAY[('Package'::character varying)::text, ('Supplier'::varchar(50))::text]))")]
+    [InlineData("TEXT", "\"Value\" IN ('Package', 'Supplier')", "((\"Value\")::text = ANY (ARRAY[('Package'::character varying)::text, ('Supplier'::varchar(50))::text]))")]
+    [InlineData("INTEGER", "\"Value\" IN (1, 2, 3)", "(((\"Value\")::integer) = ANY (ARRAY[(1::integer), ((2)), (3::integer)]))")]
+    [InlineData("VARCHAR(50)", "\"Value\" IN ('O''Brien', 'x,y', '::text (fake)')", "\"Value\" = ANY (ARRAY['O''Brien'::varchar(50)::text, 'x,y'::varchar::text, '::text (fake)'::text])")]
+    [InlineData("TEXT", "\"Value\" IN ('Pac', 'Supplier')", "\"Value\" = ANY (ARRAY['Package'::varchar(3)::text, 'Supplier'::varchar::text])")]
+    public async Task EquivalentInAndAny_AreUnchangedInBothDirections(string type, string inExpression, string anyExpression)
+    {
+        await using var db = await TestDatabase.CreateAsync();
+        using var schema = new TempSchemaDirectory();
+        foreach (var (actual, desired) in new[] { (inExpression, anyExpression), (anyExpression, inExpression) })
+        {
+            await db.ExecuteAsync($"CREATE TABLE \"T\" (\"Value\" {type}, CONSTRAINT \"CK_Value\" CHECK ({actual}));");
+            schema.Write("T.sql", $"CREATE TABLE \"T\" (\"Value\" {type}, CONSTRAINT \"CK_Value\" CHECK ({desired}));");
+            var plan = await new DeployOrchestrator(NullLogger<DeployOrchestrator>.Instance).AnalyzeAsync(db.CreateSettings(schema.Path));
+            Assert.False(plan.HasChanges, $"{type}: {actual} -> {desired}");
+            Assert.Empty(plan.Cautions);
+            Assert.Empty(plan.Blockers);
+            await db.ExecuteAsync("DROP TABLE \"T\";");
+        }
+    }
+
+    [PostgresTheory]
+    [InlineData("VARCHAR(50)", "\"Value\" IN ('Package', 'Supplier')", "\"Value\" IN ('Package', 'Supplier', 'New')")]
+    [InlineData("TEXT", "\"Value\" IN ('Package', 'Supplier')", "\"Value\" IN ('Package')")]
+    [InlineData("INTEGER", "\"Value\" IN (1, 2)", "\"Value\" = ANY (ARRAY[1,2,3])")]
+    [InlineData("INTEGER", "\"Value\" IN (1, 2, 3)", "\"Value\" = ANY (ARRAY[1,2])")]
+    [InlineData("VARCHAR(50)", "\"Value\" IN ('Package', 'Supplier')", "\"Value\" <> ANY (ARRAY['Package'::varchar::text, 'Supplier'::text])")]
+    [InlineData("INTEGER", "\"Value\" IN (1, 2)", "\"Value\" <> ANY (ARRAY[1,2])")]
+    [InlineData("TEXT", "\"Value\" IN ('Package', 'Supplier')", "\"Value\" = ANY (ARRAY['package'::text, 'Supplier'::text])")]
+    [InlineData("TEXT", "\"Value\" IN ('Package', 'Supplier')", "\"Value\" = ANY (ARRAY['Package'::varchar(3)::text, 'Supplier'::text])")]
+    [InlineData("VARCHAR(50)", "\"Value\" IN ('Pac', 'Sup')", "\"Value\"::varchar(3)::text IN ('Pac', 'Sup')")]
+    [InlineData("TEXT", "\"Value\" IN ('Package', 'Supplier')", "\"Value\" IN ('Package', 'Supplier')", true)]
+    public async Task RealCheckChanges_AreRebuiltAndBecomeIdempotent(string type, string actual, string desired, bool noInherit = false)
+    {
+        await using var db = await TestDatabase.CreateAsync();
+        using var schema = new TempSchemaDirectory();
+        await db.ExecuteAsync($"CREATE TABLE \"T\" (\"Value\" {type}, CONSTRAINT \"CK_Value\" CHECK ({actual}));");
+        var definition = $"CHECK ({desired})" + (noInherit ? " NO INHERIT" : "");
+        schema.Write("T.sql", $"CREATE TABLE \"T\" (\"Value\" {type}, CONSTRAINT \"CK_Value\" {definition});");
+        var orchestrator = new DeployOrchestrator(NullLogger<DeployOrchestrator>.Instance);
+        var settings = db.CreateSettings(schema.Path);
+        var plan = await orchestrator.AnalyzeAsync(settings);
+        Assert.Equal(ChangeType.RecreateCheckConstraint, Assert.Single(plan.Groups.SelectMany(g => g.Changes)).Type);
+        Assert.All(await orchestrator.ExecuteAsync(settings, plan), r => Assert.True(r.Success, r.ErrorMessage));
+        Assert.False((await orchestrator.AnalyzeAsync(settings)).HasChanges);
+    }
+
+    [PostgresFact]
+    public async Task VarcharInAndExplicitCastAny_DoNotRebuildOnRepeatedAnalysis()
+    {
+        await using var db = await TestDatabase.CreateAsync();
+        using var schema = new TempSchemaDirectory();
+        await db.ExecuteAsync("""
+            CREATE TABLE "T" ("DataType" VARCHAR(50), CONSTRAINT "CK_DataType" CHECK (
+                (("DataType")::text = ANY (ARRAY[('Package'::character varying)::text,
+                    ('VersionLicenseRule'::character varying)::text, ('Supplier'::character varying)::text,
+                    ('LicenseTerm'::character varying)::text, ('InternalPackageRules'::character varying)::text]))));
+            """);
+        schema.Write("T.sql", """
+            CREATE TABLE "T" ("DataType" VARCHAR(50), CONSTRAINT "CK_DataType"
+                CHECK ("DataType" IN ('Package', 'VersionLicenseRule', 'Supplier', 'LicenseTerm', 'InternalPackageRules')));
+            """);
+        var orchestrator = new DeployOrchestrator(NullLogger<DeployOrchestrator>.Instance);
+        for (var i = 0; i < 2; i++)
+        {
+            var plan = await orchestrator.AnalyzeAsync(db.CreateSettings(schema.Path));
+            Assert.False(plan.HasChanges, string.Join("; ", plan.Groups.SelectMany(g => g.Changes).Select(c => c.Description)));
+            Assert.Empty(plan.Cautions);
+            Assert.Empty(plan.Blockers);
+        }
+    }
+
+    [PostgresFact]
     public async Task ChangedCheck_IsPlannedBeforeSeeds_AndAllowsNewKind()
     {
         await using var db = await TestDatabase.CreateAsync();

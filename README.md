@@ -2,7 +2,7 @@
 
 # PostgresDeployer
 
-Current version: **1.4.4** ([release notes](docs/release-notes/v1.4.4.md)).
+Current version: **1.4.5** ([release notes](docs/release-notes/v1.4.5.md)).
 
 ![.NET 10.0](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16+-336791?logo=postgresql)
@@ -421,9 +421,9 @@ PGD_TEST_CONNECTION="Host=localhost;Port=55432;Username=postgres;Password=pgdtes
 See [docs/dev-guide-getting-started.md](docs/dev-guide-getting-started.md) for details.
 
 
-### CHECK comparison and deployment transactions (v1.4.4)
+### CHECK comparison and deployment transactions (v1.4.5)
 
-Named and unnamed CHECK constraints in `CREATE TABLE`, including inline column checks, are compared by name. The server canonicalizes desired definitions on empty temporary tables using the source column types; both sides use `pg_get_constraintdef(..., false)`. This handles PostgreSQL's `IN (...)` → `ANY (ARRAY[...])` rewriting without removing casts or changing string/identifier case. Analysis requires `TEMP` and existing referenced types/functions; if canonicalization fails, analysis stops instead of guessing. Temporary objects are rolled back. This is PostgreSQL canonical equality, not a proof of arbitrary logical equivalence. Put the complete CHECK definitions in `CREATE TABLE`; separate `ALTER TABLE ... ADD CHECK` declarations are not parsed.
+Named and unnamed CHECK constraints in `CREATE TABLE`, including inline column checks, are compared by name. Both source and catalog definitions are rebuilt on empty temporary tables with their respective column types. After `pg_get_constraintdef`, PostgreSQL's planner canonicalizes each expression through `EXPLAIN (VERBOSE, FORMAT JSON)` without `ANALYZE`. This folds constant casts and arrays so equivalent `IN` / `ANY` expressions on varchar, text and integer columns do not rebuild on every deployment. Column casts, varchar length truncation, operators, case and constraint attributes remain significant. Executable definitions are kept separate from comparison expressions. Analysis requires `TEMP` and existing referenced types/functions; failures stop analysis. Temporary objects are rolled back; production rows are not scanned. Planning can evaluate `IMMUTABLE` functions, so their volatility declarations must be correct. This is server canonical equality, not a proof of arbitrary logical equivalence. Put complete CHECK definitions in `CREATE TABLE`; separate `ALTER TABLE ... ADD CHECK` declarations are not parsed.
 
 Every deployment now uses **one connection and one transaction across Extensions, schema changes, views and Init Data**, with a single final COMMIT. Any SQL failure or cancellation rolls back all groups. Rolled-back groups report failure, `RolledBack=true` and zero committed statements. `--stop-on-error false` uses group savepoints to collect later errors but still rolls back the whole deployment if any group failed. No opt-in flag is required; CLI and WPF use the same behavior. Longer transactions retain DDL locks until the final commit; schedule large deployments accordingly.
 

@@ -291,11 +291,15 @@ SQL 檔與 `pg_catalog` 對同一個索引的寫法可能不同（例如 `"Statu
 - [多語系開發指引](dev-guide-i18n.md)
 
 
-## CHECK 比對（v1.4.4）
+## CHECK 比對（v1.4.5）
 
 `TableSchema.CheckConstraints` 保存 `CheckConstraintDefinition`。Parser 以 `SqlTextScanner.Mask` 跳過註解／字串，擷取具名、未命名及 inline CHECK；移除 CHECK 片段後才解析欄位，避免 `CHECK (x IS NOT NULL)` 被誤讀為欄位 NOT NULL。
 
-Introspector 從 `pg_constraint` 的 `contype = 'c'` 讀取名稱與 `pg_get_constraintdef(oid, false)`。對既有表，分析用來源欄位型別與 CHECK 建立空的 `pg_temp` 表，讀回相同伺服器的 canonical definition；使用原表名讓未命名約束取得一致的預設名稱，最後全部回滾。不以刪括號、刪 cast 或改大小寫猜測等價。無 `TEMP` 或相依型別／函數不存在時停止分析。另寫的 `ALTER TABLE ... ADD CHECK` 不在解析範圍。
+Introspector 從 `pg_constraint` 的 `contype = 'c'` 讀取名稱與 `pg_get_constraintdef(oid, false)`。這個輸出仍會保留顯式 cast，單獨比較不能消除 `('Package'::varchar)::text` 與 `'Package'::text` 的差異。v1.4.5 將來源與目標 CHECK 分別用各側欄位型別重建於空的 `pg_temp` 表，先建欄位再以 ALTER ADD 加入 CHECK，保留 NOT VALID 屬性；使用原表名讓未命名約束取得一致的預設名稱。
+
+對 `pg_get_expr(conbin, conrelid, false)` 執行 `EXPLAIN (VERBOSE, FORMAT JSON, COSTS OFF) SELECT <expression> FROM ONLY pg_temp.<table>`，比較根節點 `Output[0]` 及 `connoinherit`／`convalidated`。計畫器折疊常數 cast 與 ARRAY，處理字串及數值 IN／ANY、型別轉換與括號；不刪除欄位截斷 cast，也不改字串大小寫或運算子。`Definition` 保留可執行 SQL，`CanonicalDefinition` 僅供比較，不能作為部署 SQL。
+
+不使用 EXPLAIN ANALYZE、不讀取正式表資料，最後回滾所有暫存物件。計畫器可能求值 IMMUTABLE 函數，須正確宣告 volatility；無 TEMP、相依型別／函數不存在或計畫失敗時停止分析。此方法不證明任意布林式等價，也不排序 IN 清單；另寫的 ALTER TABLE ADD CHECK 不在來源解析範圍。參考 [EXPLAIN](https://www.postgresql.org/docs/18/sql-explain.html) 與 [Function Volatility](https://www.postgresql.org/docs/18/xfunc-volatility.html)。
 
 Differ 依名稱產生新增／刪除／重建，Orchestrator 將 CHECK DROP 排在欄位變更之前，ADD 排在欄位變更後、Init Data 前。重建的 `SchemaChange.Sql` 同時含 DROP 與 ADD，供 diff／WPF 預覽；CLI dry-run 顯示 `[+CHECK]`／`[-CHECK]`／`[~CHECK]`。
 

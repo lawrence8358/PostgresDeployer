@@ -15,3 +15,13 @@ public sealed class PostgresFactAttribute : FactAttribute
             Skip = $"Set {EnvironmentVariable} to run PostgreSQL integration tests.";
     }
 }
+
+/// <summary>與 PostgresFact 相同的拋棄式資料庫前置條件，供資料驅動回歸測試使用。</summary>
+public sealed class PostgresTheoryAttribute : TheoryAttribute
+{
+    public PostgresTheoryAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(PostgresFactAttribute.EnvironmentVariable)))
+            Skip = $"Set {PostgresFactAttribute.EnvironmentVariable} to run PostgreSQL integration tests.";
+    }
+}

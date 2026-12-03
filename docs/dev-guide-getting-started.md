@@ -101,6 +101,10 @@ docker rm -f pgd-test-pg
 
 整合測試需要支援 postgis 的 PostgreSQL 容器及可安裝 extension 的帳號。務必設定 `PGD_TEST_CONNECTION` 後執行完整測試，不能把略過整合測試當成部署驗證。
 
+### v1.4.5 回歸驗證
+
+`CheckConstraintIntegrationTests` 新增原始五個 varchar 允許值的重複分析案例、varchar／text／integer 的雙向 IN／ANY、顯式 cast 與括號；真實變更涵蓋值增減、運算子、大小寫、varchar 常數／欄位截斷、NO INHERIT 與 NOT VALID，並驗證套用後再次分析無變更。CLI 整合測試實際執行等價 CHECK 的 diff／deploy --dry-run，確認不產生重建。所有資料庫均由 TestDatabase 建立為 pgd_it_*，使用後刪除。
+
 ## 發布
 
 ### CLI（與 v1.4.2 相同的 Framework-dependent Windows x64 發行）

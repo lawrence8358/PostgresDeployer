@@ -7,6 +7,42 @@ using PostgresDeployer.Core.Tests.Integration;
 public class CheckConstraintCliIntegrationTests
 {
     [PostgresFact]
+    public async Task DiffAndDryRun_EquivalentVarcharCheck_HaveNoTableChanges()
+    {
+        await using var db = await TestDatabase.CreateAsync();
+        using var schema = new TempSchemaDirectory();
+        await db.ExecuteAsync("""
+            CREATE TABLE "T" ("Value" VARCHAR(50), CONSTRAINT "CK_Value" CHECK (
+                "Value"::text = ANY (ARRAY['Package'::varchar::text, 'Supplier'::varchar(50)::text])));
+            """);
+        schema.Write("T.sql", """
+            CREATE TABLE "T" ("Value" VARCHAR(50), CONSTRAINT "CK_Value" CHECK ("Value" IN ('Package', 'Supplier')));
+            """);
+        foreach (var command in new[] { "diff", "deploy" })
+        {
+            var start = new ProcessStartInfo("dotnet")
+            {
+                UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
+            };
+            foreach (var arg in new[] { typeof(DeployCommand).Assembly.Location, command,
+                         "--connection-string", db.ConnectionString, "--schema", schema.Path })
+                start.ArgumentList.Add(arg);
+            if (command == "deploy") start.ArgumentList.Add("--dry-run");
+            using var process = Process.Start(start)!;
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            var output = await stdout + await stderr;
+            Assert.Equal(0, process.ExitCode);
+            Assert.DoesNotContain("CK_Value", output);
+            Assert.DoesNotContain("[~CHECK]", output);
+            Assert.DoesNotContain("DROP CONSTRAINT", output);
+            Assert.Contains("0 caution(s)", output);
+            Assert.DoesNotContain("[BLOCKED]", output);
+        }
+    }
+
+    [PostgresFact]
     public async Task DiffAndDryRun_ShowChangedCheck_WithoutApplyingIt()
     {
         await using var db = await TestDatabase.CreateAsync();

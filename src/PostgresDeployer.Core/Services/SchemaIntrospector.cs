@@ -1,6 +1,7 @@
 namespace PostgresDeployer.Core.Services;
 
 using Npgsql;
+using System.Text.Json;
 using PostgresDeployer.Core.Helpers;
 using PostgresDeployer.Core.Interfaces;
 using PostgresDeployer.Core.Models;
@@ -327,7 +328,8 @@ public class SchemaIntrospector : ISchemaIntrospector
     }
 
     /// <summary>
-    /// 在 pg_temp 以來源欄位型別建立空表，讓伺服器統一改寫 IN／ANY、cast 與括號。
+    /// 在 pg_temp 以各側欄位型別建立空表，讓伺服器統一改寫 IN／ANY、cast 與括號。
+    /// 再以 EXPLAIN 的投影運算式折疊常數 cast；不查詢正式表資料，也不執行計畫。
     /// 保留原表名，讓未命名 CHECK 也取得與正式 CREATE TABLE 相同的自動名稱。
     /// 僅執行欄位型別與 CHECK，不執行來源腳本；所有暫存物件一律回滾。
     /// </summary>
@@ -347,8 +349,38 @@ public class SchemaIntrospector : ISchemaIntrospector
             try
             {
                 await ExecuteAsync(conn, tx,
-                    $"CREATE TEMP TABLE {Q(table.TableName)} ({string.Join(", ", columns.Concat(checks))})", ct);
+                    $"CREATE TEMP TABLE {Q(table.TableName)} ({string.Join(", ", columns)})", ct);
+                // ALTER also accepts catalog definitions carrying NOT VALID.
+                foreach (var definition in checks)
+                    await ExecuteAsync(conn, tx, $"ALTER TABLE pg_temp.{Q(table.TableName)} ADD {definition}", ct);
                 table.CheckConstraints = await ReadChecksAsync(conn, tx, $"pg_temp.{Q(table.TableName)}", ct);
+                foreach (var check in table.CheckConstraints)
+                {
+                    await using var expressionCommand = new NpgsqlCommand("""
+                        SELECT pg_get_expr(conbin, conrelid, false), connoinherit, convalidated
+                        FROM pg_constraint
+                        WHERE conrelid = to_regclass(@relation) AND conname = @name AND contype = 'c'
+                        """, conn, tx);
+                    expressionCommand.Parameters.AddWithValue("relation", $"pg_temp.{Q(table.TableName)}");
+                    expressionCommand.Parameters.AddWithValue("name", check.ConstraintName);
+                    string expression;
+                    bool noInherit, validated;
+                    await using (var reader = await expressionCommand.ExecuteReaderAsync(ct))
+                    {
+                        await reader.ReadAsync(ct);
+                        expression = reader.GetString(0);
+                        noInherit = reader.GetBoolean(1);
+                        validated = reader.GetBoolean(2);
+                    }
+                    // PostgreSQL folds literal casts/arrays while retaining column casts,
+                    // operators, collation, literal case and varchar(n) truncation semantics.
+                    await using var explain = new NpgsqlCommand(
+                        $"EXPLAIN (VERBOSE, FORMAT JSON, COSTS OFF) SELECT {expression} FROM ONLY pg_temp.{Q(table.TableName)}",
+                        conn, tx);
+                    using var plan = JsonDocument.Parse((string)(await explain.ExecuteScalarAsync(ct))!);
+                    var output = plan.RootElement[0].GetProperty("Plan").GetProperty("Output")[0].GetString();
+                    check.CanonicalDefinition = $"{output}; NO INHERIT={noInherit}; VALIDATED={validated}";
+                }
                 await ExecuteAsync(conn, tx, $"DROP TABLE pg_temp.{Q(table.TableName)}", ct);
             }
             catch (PostgresException ex)

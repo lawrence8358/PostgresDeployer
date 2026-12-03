@@ -190,6 +190,8 @@ public class DeployOrchestrator : IDeployOrchestrator
         // ═══ Phase 3: 差異比對 ═══
         await CanonicalizeIndexesAsync(introspector, desiredTables, actualTables, ct);
         await introspector.CanonicalizeChecksAsync(desiredTables.Where(t => actualTables.ContainsKey(t.TableName)), ct);
+        await introspector.CanonicalizeChecksAsync(actualTables.Values.Where(t =>
+            desiredTables.Any(d => d.TableName == t.TableName && d.CheckConstraints.Count > 0)), ct);
 
         _logger.LogInformation("Computing schema differences...");
         var changes = differ.ComputeChanges(desiredTables, actualTables);

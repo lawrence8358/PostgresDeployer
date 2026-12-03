@@ -2,7 +2,7 @@
 
 # PostgresDeployer
 
-目前版本：**1.4.4**（[版本說明](docs/release-notes/v1.4.4.md)）。
+目前版本：**1.4.5**（[版本說明](docs/release-notes/v1.4.5.md)）。
 
 ![.NET 10.0](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16+-336791?logo=postgresql)
@@ -421,9 +421,9 @@ PGD_TEST_CONNECTION="Host=localhost;Port=55432;Username=postgres;Password=pgdtes
 詳見 [docs/dev-guide-getting-started.md](docs/dev-guide-getting-started.md)。
 
 
-### CHECK 比對與完整部署交易（v1.4.4）
+### CHECK 比對與完整部署交易（v1.4.5）
 
-支援 `CREATE TABLE` 中具名、未命名及 inline 欄位 CHECK，以約束名稱比對。分析時使用來源欄位型別在空暫存表建立 CHECK，兩側統一讀取 `pg_get_constraintdef(..., false)`，處理 PostgreSQL 將 `IN (...)` 改寫為 `ANY (ARRAY[...])`、括號及 cast 的差異，保留字串與識別項大小寫。需要 `TEMP` 權限及已存在的相依型別／函數；無法正規化時停止分析，不猜測差異。暫存物件一律回滾。此為 PostgreSQL 正規化後的相等比較，並非任意布林式的邏輯等價證明。請把完整 CHECK 宣告放在 `CREATE TABLE`；不解析另外的 `ALTER TABLE ... ADD CHECK` 宣告。
+支援 `CREATE TABLE` 中具名、未命名及 inline 欄位 CHECK，以約束名稱比對。來源與 catalog 定義分別依各側欄位型別在空暫存表重建，讀取 `pg_get_constraintdef` 後，再用不含 `ANALYZE` 的 `EXPLAIN (VERBOSE, FORMAT JSON)` 取得計畫器正規化運算式。伺服器折疊常數 cast 與陣列，避免 varchar、text、integer 欄位的等價 `IN`／`ANY` 每次部署都重建；保留欄位 cast、varchar 長度截斷、運算子、大小寫及約束屬性的差異。可執行定義與比較運算式分開保存。需要 `TEMP` 權限及已存在的相依型別／函數；無法正規化時停止分析。暫存物件一律回滾，不掃描正式表資料。計畫階段可能求值 `IMMUTABLE` 函數，其 volatility 宣告必須正確。此為伺服器正規化後相等，並非任意布林式的邏輯等價證明。請把完整 CHECK 宣告放在 `CREATE TABLE`；不解析另外的 `ALTER TABLE ... ADD CHECK` 宣告。
 
 部署預設使用**同一連線、單一交易**執行 Extensions、所有 Schema 群組、View 及 Init Data，最後一次 COMMIT；任何 SQL 失敗或取消都整體 ROLLBACK。已回滾的群組回報失敗、`RolledBack=true` 及 0 已提交語句。`--stop-on-error false` 以群組 savepoint 繼續收集錯誤，只要有任一群組失敗，最終仍全部回滾。不需額外旗標，CLI／WPF 行為一致。DDL 鎖會持續到最後提交，大型部署請安排適當時段。
 
